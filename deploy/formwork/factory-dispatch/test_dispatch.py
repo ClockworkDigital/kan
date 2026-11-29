@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import runpy
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -118,6 +120,7 @@ class DispatchTests(unittest.TestCase):
         with patch.object(dispatch, 'command', return_value='https://github.com/ClockworkDigital/a.git'), \
                 patch.object(dispatch, 'projects', return_value={'clockworkdigital/a': (checkout, True)}), \
                 patch.object(dispatch.subprocess, 'run', return_value=SimpleNamespace(returncode=returncode, stderr=stderr)) as run, \
+                patch.object(dispatch, 'fast_forward', return_value=None), \
                 patch.object(dispatch.subprocess, 'call', return_value=0) as call:
             code = dispatch.dispatch(self.args, client)
         self.assertEqual(run.call_args.args[0][-5:], ['--repo', str(checkout), 'configure', '--issue', '7'])
@@ -222,12 +225,35 @@ class DispatchTests(unittest.TestCase):
         launch.assert_not_called(); client.queued.assert_not_called()
 
     def test_error_does_not_leak_secret_or_starve_next_repository(self):
-        client = Mock(); client.selected.return_value = ['ClockworkDigital/a','ClockworkDigital/b']
-        client.queued.side_effect = [HTTPError('https://do-not-log-secret',403,'do-not-log-secret',{},None), True]
-        _, launch, output = self.run_dispatch(client, {r.lower():(self.root,True) for r in client.selected.return_value})
+        client = dispatch.Kan(self.args.config, self.args.profile)
+        repos = ['ClockworkDigital/a', 'ClockworkDigital/b']
+        opener = Mock()
+        opener.open.side_effect = [
+            HTTPError('custom:do-not-log-secret', 403, 'private reason', {}, io.BytesIO(b'private body')),
+            io.BytesIO(b'[{"state":"open","labels":[{"name":"factory"}]}]'),
+        ]
+        with patch.object(client, 'selected', return_value=repos), patch('urllib.request.build_opener', return_value=opener):
+            code, launch, output = self.run_dispatch(client, {r.lower():(self.root,True) for r in repos})
+        self.assertEqual(code, 0)
         launch.assert_called_once_with(self.args, 'ClockworkDigital/b')
-        self.assertNotIn('do-not-log-secret',output+self.args.status.read_text())
-        self.assertEqual(json.loads(output)['repositories'][0]['error'],'HTTPError')
+        report = json.loads(output)
+        self.assertEqual(report, json.loads(self.args.status.read_text()))
+        self.assertEqual(report['repositories'][0], {
+            'repository': 'ClockworkDigital/a', 'status': 'error',
+            'error': 'HTTPError', 'httpStatus': 403, 'requestPath': '/api/v1/integrations/github/sync'})
+        self.assertNotIn('do-not-log-secret', output)
+        self.assertNotIn('private', output)
+
+    def test_settings_http_error_is_reported_by_entry_point(self):
+        url = 'https://kan.example/api/v1/integrations/github/sync/settings?token=do-not-log-secret#private'
+        opener = Mock()
+        opener.open.side_effect = HTTPError(url, 429, 'private reason', {}, io.BytesIO(b'private body'))
+        argv = ['dispatch.py', '--dry-run', '--config', str(self.args.config), '--profile', str(self.args.profile)]
+        with patch.object(sys, 'argv', argv), patch('urllib.request.build_opener', return_value=opener), \
+                patch('os.umask'), contextlib.redirect_stderr(io.StringIO()) as output, self.assertRaises(SystemExit) as stopped:
+            runpy.run_path(dispatch.__file__, run_name='__main__')
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(output.getvalue(), 'Factory dispatch stopped: HTTPError 429 /api/v1/integrations/github/sync/settings\n')
 
     def test_active_unit_is_never_started_again(self):
         client = Mock(); client.selected.return_value = ['ClockworkDigital/a']
@@ -245,9 +271,14 @@ class DispatchTests(unittest.TestCase):
     def test_child_checks_queue_and_uses_existing_runner_without_rework(self):
         self.args.launch = 'ClockworkDigital/a'
         client = Mock(); client.selected.return_value = [self.args.launch]; client.queued.return_value = True
-        with patch.object(dispatch,'projects',return_value={'clockworkdigital/a':(self.root,True)}), patch.object(dispatch.subprocess,'call',return_value=75) as run:
+        order = []
+        with patch.object(dispatch,'projects',return_value={'clockworkdigital/a':(self.root,True)}), \
+                patch.object(dispatch,'fast_forward',side_effect=lambda root: order.append(('update',root)) or 'has local changes'), \
+                patch.object(dispatch.subprocess,'call',side_effect=lambda *a,**k: order.append('run') or 75) as run:
             self.assertEqual(dispatch.dispatch(self.args,client),75)
         self.assertEqual(run.call_args.args[0][-4:], ['--repo',str(self.root),'run','--publish'])
+        # A stale clone is updated first; one that cannot be updated still goes to the runner, which decides.
+        self.assertEqual(order, [('update',self.root),'run'])
         client.queued.assert_called_once_with(self.args.launch)
 
     def test_dry_run_neither_launches_nor_writes_status(self):
