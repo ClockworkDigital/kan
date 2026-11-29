@@ -1,6 +1,7 @@
 # Factory queue dispatch
 
-The existing `agent-factory-kan.timer` runs this dispatcher every minute. It reads
+The existing `agent-factory-kan.timer` runs this dispatcher every 90 seconds. Kan's API-key limiter resets
+its count only after 60 seconds without a request, so a shorter interval ends in HTTP 429. It reads
 current GitHub sync settings through the protected Kan API, using the existing
 sync profile. A paused sync launches no new work; only selected repositories are
 considered. It checks open issues for the `factory` label using existing allowed
@@ -77,8 +78,10 @@ queue empty, missing registered checkout, missing factory setup, setup failed
 save it privately to `~/.local/share/formwork/kan-factory-dispatch/status.json`.
 If settings or owner authorization cannot be read, the dispatcher exits without
 launching anything. Check its journal as well as the status timestamp: a failed
-settings read cannot produce a fresh inventory. Per-repository errors contain
-only exception types, never URLs, bodies, credentials, or subprocess output.
+settings read cannot produce a fresh inventory. A repository error is recorded in its row
+and the scan continues.
+HTTP failures include the status code and original Kan request path in the row
+or, for a run that stops, in the journal. Query strings are omitted.
 
 For an approved rollout on this host, first retain the previous unit files. Stop
 `agent-factory-kan.timer` and wait for any old `agent-factory-kan.service` run to

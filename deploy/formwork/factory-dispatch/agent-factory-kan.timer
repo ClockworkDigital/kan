@@ -1,8 +1,11 @@
 [Unit]
-Description=Check the enabled Kan factory queues every minute
+Description=Check the enabled Kan factory queues every 90 seconds
 
 [Timer]
-OnCalendar=*-*-* *:*:00
+# Kan's API-key limiter (Better Auth 1.4.6) resets its count only after 60 quiet seconds, so a
+# one-minute timer never let it reset and every run failed with 429 for a minute in twenty.
+OnStartupSec=1min
+OnUnitActiveSec=90s
 AccuracySec=1s
 Unit=agent-factory-kan.service
 

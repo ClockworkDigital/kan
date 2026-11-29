@@ -44,8 +44,14 @@ class Kan:
         request = urllib.request.Request(self.profile['baseUrl'].rstrip('/') + '/api/v1' + path,
             data=json.dumps(body).encode() if body is not None else None,
             headers={'Authorization': 'Bearer ' + self.profile['apiToken'], 'Content-Type': 'application/json'})
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
-            return json.load(response)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            # urllib can put a rejected redirect target in error.url. Use the original request.
+            error.request_path = urllib.parse.urlsplit(request.full_url).path
+            error.close()
+            raise
 
     def selected(self):
         settings = self.request('/integrations/github/sync/settings?workspacePublicId=' + self.config['workspacePublicId'])
@@ -315,6 +321,13 @@ def restart_job(args, client, installed):
         raise
 
 
+def error_details(error):
+    details = {'error': type(error).__name__}
+    if isinstance(error, urllib.error.HTTPError):
+        details.update(httpStatus=error.code, requestPath=getattr(error, 'request_path', '<unknown>'))
+    return details
+
+
 def dispatch(args, client):
     if args.configure and not args.launch:
         return configure(args, client)
@@ -327,6 +340,9 @@ def dispatch(args, client):
         root, ready = installed.get(args.launch.lower(), (None, False))
         if not ready or not client.queued(args.launch):
             raise ValueError('Repository not ready or queue empty')
+        # The runner refuses a clone behind its remote base, so a stale one was relaunched every minute.
+        # Best effort: a dirty or off-branch clone is left alone and the runner still decides.
+        fast_forward(root)
         # The runner repeats label/actor checks, holds its own lock and enforces the remote baseline.
         return subprocess.call([sys.executable, str(args.launcher), '--repo', str(root), 'run', '--publish'], cwd=root)
     pending = [] if args.dry_run else restarts(client)
@@ -376,8 +392,7 @@ def dispatch(args, client):
                 launch(args, repository)
                 row['status'] = 'dispatched'
         except Exception as error:
-            # Never log request URLs, bearer tokens, response bodies or subprocess output.
-            row.update(status='error', error=type(error).__name__)
+            row.update(status='error', **error_details(error))
         results.append(row)
     report = {'checkedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'repositories': results}
     if not args.dry_run:
@@ -404,5 +419,9 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except Exception as error:
-        print('Factory dispatch stopped: ' + type(error).__name__, file=sys.stderr)
+        details = error_details(error)
+        message = details['error']
+        if 'httpStatus' in details:
+            message += ' {httpStatus} {requestPath}'.format(**details)
+        print('Factory dispatch stopped: ' + message, file=sys.stderr)
         sys.exit(1)
