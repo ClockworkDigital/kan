@@ -392,7 +392,9 @@ const CalendarView = ({
                               key={card.publicId}
                               card={card}
                               href={cardHref(card.publicId)}
-                              ticketNumber={ticketNumber(card)}
+                              ticketNumber={
+                                formatCardTicket(card, cardPrefix).number
+                              }
                               disabled={
                                 !canEditCard ||
                                 isPlaceholderPublicId(card.publicId)
