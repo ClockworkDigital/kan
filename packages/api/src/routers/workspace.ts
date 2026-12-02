@@ -561,7 +561,7 @@ export const workspaceRouter = createTRPCRouter({
         method: "GET",
         path: "/workspaces/{workspacePublicId}/search",
         description:
-          "Searches for boards and cards by title within a workspace",
+          "Searches for boards and cards by title or for cards by ticket number within a workspace",
         tags: ["Workspaces"],
         protect: true,
       },
@@ -593,6 +593,8 @@ export const workspaceRouter = createTRPCRouter({
             boardName: z.string(),
             listName: z.string(),
             cardNumber: z.number().nullable(),
+            githubRepository: z.string().nullable(),
+            githubIssueNumber: z.number().nullable(),
             updatedAt: z.date().nullable(),
             createdAt: z.date(),
             type: z.literal("card"),

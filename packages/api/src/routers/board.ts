@@ -4,6 +4,7 @@ import { z } from "zod";
 import * as boardRepo from "@kan/db/repository/board.repo";
 import * as cardRepo from "@kan/db/repository/card.repo";
 import * as activityRepo from "@kan/db/repository/cardActivity.repo";
+import * as factoryRepo from "@kan/db/repository/factory.repo";
 import * as labelRepo from "@kan/db/repository/label.repo";
 import * as listRepo from "@kan/db/repository/list.repo";
 import * as workspaceRepo from "@kan/db/repository/workspace.repo";
@@ -27,6 +28,7 @@ import {
   assertCanDelete,
   assertCanEdit,
   assertPermission,
+  hasPermission,
 } from "../utils/permissions";
 
 export const boardRouter = createTRPCRouter({
@@ -186,6 +188,30 @@ export const boardRouter = createTRPCRouter({
         ),
       };
 
+      // Delegated credentials cannot call factory.byIssue.
+      const canReadFactoryJobs =
+        ctx.headers.get("x-formwork-sync-workspace") === null &&
+        result.lists.some((list) =>
+          list.cards.some(
+            (card) => card.githubRepository && card.githubIssueNumber,
+          ),
+        ) &&
+        (await hasPermission(
+          ctx.db,
+          userId,
+          board.workspaceId,
+          "workspace:view",
+        ));
+      const issueJobs = canReadFactoryJobs
+        ? await factoryRepo.prNumbersByIssue(ctx.db, board.workspaceId)
+        : [];
+      const prNumbers = new Map(
+        issueJobs.map((job) => [
+          `${job.repository}#${job.issueNumber}`,
+          job.prNumber,
+        ]),
+      );
+
       // Generate presigned URLs for card member avatars
       const listsWithAvatarUrls = await Promise.all(
         result.lists.map(async (list) => ({
@@ -193,6 +219,12 @@ export const boardRouter = createTRPCRouter({
           cards: await Promise.all(
             list.cards.map(async (card) => ({
               ...card,
+              githubPrNumber:
+                card.githubRepository && card.githubIssueNumber
+                  ? (prNumbers.get(
+                      `${card.githubRepository.toLowerCase()}#${card.githubIssueNumber}`,
+                    ) ?? null)
+                  : null,
               members: await Promise.all(
                 card.members.map(async (member) => {
                   if (!member.user?.image) return member;

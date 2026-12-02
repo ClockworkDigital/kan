@@ -1,4 +1,5 @@
 import type { BoardCard } from "../types";
+import { formatCardTicket } from "~/utils/card-ticket";
 import Card from "./Card";
 
 interface CardPreviewProps {
@@ -10,9 +11,7 @@ export default function CardPreview({ card, cardPrefix }: CardPreviewProps) {
   return (
     <Card
       title={card.title}
-      ticketNumber={
-        card.cardNumber != null ? `${cardPrefix}-${card.cardNumber}` : null
-      }
+      ticketNumber={formatCardTicket(card, cardPrefix).label}
       labels={card.labels}
       members={card.members}
       checklists={card.checklists}

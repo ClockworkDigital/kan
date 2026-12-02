@@ -37,6 +37,7 @@ import { twMerge } from "tailwind-merge";
 import Button from "~/components/Button";
 import LabelIcon from "~/components/LabelIcon";
 import { useLocalisation } from "~/hooks/useLocalisation";
+import { formatCardTicket } from "~/utils/card-ticket";
 import { isPlaceholderPublicId } from "~/utils/helpers";
 
 const MAX_CARDS_PER_DAY = 3;
@@ -45,6 +46,9 @@ interface CalendarCard {
   publicId: string;
   title: string;
   cardNumber: number | null;
+  githubRepository: string | null;
+  githubIssueNumber: number | null;
+  githubPrNumber: number | null;
   dueDate: Date | null;
   labels: { name: string; colourCode: string | null }[];
 }
@@ -175,7 +179,7 @@ const CalendarView = ({
       : `/cards/${cardPublicId}${cardReturnQuery}`;
 
   const ticketNumber = (card: CalendarCard) =>
-    card.cardNumber != null ? `${cardPrefix}-${card.cardNumber}` : null;
+    formatCardTicket(card, cardPrefix).label;
 
   const [pendingMove, setPendingMove] = useState<{
     cardPublicId: string;
@@ -388,7 +392,9 @@ const CalendarView = ({
                               key={card.publicId}
                               card={card}
                               href={cardHref(card.publicId)}
-                              ticketNumber={ticketNumber(card)}
+                              ticketNumber={
+                                formatCardTicket(card, cardPrefix).number
+                              }
                               disabled={
                                 !canEditCard ||
                                 isPlaceholderPublicId(card.publicId)
