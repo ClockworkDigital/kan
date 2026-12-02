@@ -1,7 +1,7 @@
-import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 
 import type { dbClient } from "@kan/db/client";
-import { boards, cards, factoryJobs, lists } from "@kan/db/schema";
+import { boards, cards, factoryJobs, lists, workspaces } from "@kan/db/schema";
 import { generateUID } from "@kan/shared";
 
 const summaryColumns = {
@@ -148,6 +148,28 @@ export async function cardIssueContext(db: dbClient, publicId: string) {
   return card;
 }
 
+const issueRepository = sql<string>`lower(${factoryJobs.repository})`;
+const issueNumberText = sql<string>`${factoryJobs.snapshot}->>'issueNumber'`;
+
+export const prNumbersByIssue = (db: dbClient, workspaceId: number) =>
+  db
+    .selectDistinctOn([issueRepository, issueNumberText], {
+      repository: issueRepository,
+      issueNumber: issueNumberText,
+      prNumber: sql<number | null>`${factoryJobs.snapshot}->'prNumber'`,
+    })
+    .from(factoryJobs)
+    .innerJoin(workspaces, eq(factoryJobs.workspaceId, workspaces.id))
+    .where(
+      and(
+        eq(factoryJobs.workspaceId, workspaceId),
+        isNull(factoryJobs.deletedAt),
+        isNull(workspaces.deletedAt),
+        isNotNull(issueNumberText),
+      ),
+    )
+    .orderBy(issueRepository, issueNumberText, desc(factoryJobs.id));
+
 export async function byIssue(
   db: dbClient,
   workspaceId: number,
@@ -160,8 +182,8 @@ export async function byIssue(
     .where(
       and(
         eq(factoryJobs.workspaceId, workspaceId),
-        sql`lower(${factoryJobs.repository}) = ${repository.toLowerCase()}`,
-        sql`${factoryJobs.snapshot}->>'issueNumber' = ${String(issueNumber)}`,
+        eq(issueRepository, repository.toLowerCase()),
+        eq(issueNumberText, String(issueNumber)),
         isNull(factoryJobs.deletedAt),
       ),
     )

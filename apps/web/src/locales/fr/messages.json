@@ -8357,10 +8357,13 @@
   "v++/+j": {
     "message": "PR #{0}",
     "placeholders": {
-      "0": ["snapshot.prNumber"]
+      "0": ["card.githubPrNumber", "snapshot.prNumber"]
     },
     "comments": [],
-    "origin": [["src/views/factory/index.tsx", 80]],
+    "origin": [
+      ["src/utils/card-ticket.ts", 22],
+      ["src/views/factory/index.tsx", 77]
+    ],
     "translation": "PR n°{0}"
   },
   "DHhJ7s": {

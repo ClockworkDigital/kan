@@ -11,11 +11,13 @@ import {
   factoryJobs,
   lists,
   users,
+  workspaceMemberPermissions,
   workspaceMembers,
   workspaces,
 } from "@kan/db/schema";
 
 import type { TestDbClient } from "./test-db";
+import { boardRouter } from "../src/routers/board";
 import { factoryRouter } from "../src/routers/factory";
 import { createTRPCRouter } from "../src/trpc";
 import { createTestDb, seedTestData } from "./test-db";
@@ -499,6 +501,106 @@ describe("card factory issue lookup", () => {
       await expect(api.byIssue({ cardPublicId })).rejects.toThrow();
     }));
 });
+
+it("adds PR numbers to boards only for callers who can read the latest factory job", async () =>
+  fixture(async (tx, { user, workspace }) => {
+    const [board] = await tx
+      .insert(boards)
+      .values({
+        publicId: "factoryboard",
+        name: "GitHub: ClockworkDigital/kan",
+        slug: "factory",
+        workspaceId: workspace.id,
+      })
+      .returning();
+    assert(board);
+    const [list] = await tx
+      .insert(lists)
+      .values({
+        publicId: "factorylist1",
+        name: "Open",
+        index: 0,
+        boardId: board.id,
+      })
+      .returning();
+    assert(list);
+    const card = {
+      title: "Issue",
+      index: 0,
+      listId: list.id,
+      githubIssueNumber: 1,
+    };
+    await tx.insert(cards).values([
+      {
+        ...card,
+        publicId: "factorycard1",
+        githubRepository: "clockworkdigital/kan",
+      },
+      {
+        ...card,
+        publicId: "factorycard2",
+        githubRepository: "clockworkdigital/other",
+        index: 1,
+      },
+    ]);
+
+    const factory = caller(tx, user);
+    const boardApi = createTRPCRouter({ board: boardRouter });
+    const numbers = async (headers = new Headers()) => {
+      const api = boardApi.createCaller({ db: tx, user, headers } as never);
+      const result = await api.board.byId({ boardPublicId: board.publicId });
+      return result.lists.flatMap((list) =>
+        list.cards.map((card) => card.githubPrNumber),
+      );
+    };
+
+    await factory.publish({
+      ...report,
+      snapshot: { ...snapshot, prNumber: 58 },
+    });
+    expect(await numbers()).toEqual([58, null]);
+
+    const newest = await factory.publish({
+      ...report,
+      repository: "clockworkdigital/KAN",
+      runKey: "newest",
+    });
+    expect(await numbers()).toEqual([null, null]);
+    await tx
+      .update(factoryJobs)
+      .set({ deletedAt: new Date() })
+      .where(eq(factoryJobs.publicId, newest.publicId));
+    expect(await numbers()).toEqual([58, null]);
+
+    await syncRepo.save(tx, workspace.id, user.id, [report.repository], true);
+    vi.stubEnv("GITHUB_APP_CLIENT_ID", "test");
+    vi.stubEnv("GITHUB_APP_PRIVATE_KEY", "test");
+    try {
+      expect(
+        await numbers(
+          new Headers({
+            "x-formwork-sync-workspace": report.workspacePublicId,
+          }),
+        ),
+      ).toEqual([null, null]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const member = await tx.query.workspaceMembers.findFirst({
+      where: eq(workspaceMembers.workspaceId, workspace.id),
+    });
+    assert(member);
+    await tx.insert(workspaceMemberPermissions).values({
+      workspaceMemberId: member.id,
+      permission: "workspace:view",
+      granted: false,
+    });
+    await expect(
+      factory.byIssue({ cardPublicId: "factorycard1" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await numbers()).toEqual([null, null]);
+  }));
 
 describe("closed factory issue history", () => {
   it("filters closed linked issues before pagination, keeps history and restores reopened issues", async () =>

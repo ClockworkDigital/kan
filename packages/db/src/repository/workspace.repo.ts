@@ -6,6 +6,7 @@ import {
   eq,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   ne,
   or,
@@ -440,7 +441,14 @@ export const searchBoardsAndCards = async (
 ) => {
   const searchQuery = `%${query}%`;
 
-  const ticketId = parseTicketId(query.trim());
+  const trimmedQuery = query.trim();
+  const githubIssue = /^([A-Za-z0-9_.-]*)#(\d+)$/.exec(trimmedQuery);
+  const ticketId = parseTicketId(trimmedQuery);
+  const isTicketSearch = githubIssue !== null || ticketId !== null;
+  const issueNumber = githubIssue ? Number(githubIssue[2]) : null;
+  const repository = githubIssue?.[1]?.toLowerCase();
+  const number = issueNumber ?? ticketId?.number;
+  if (number !== undefined && number > 2147483647) return [];
 
   // Search for boards
   const boardResults = await db
@@ -469,28 +477,29 @@ export const searchBoardsAndCards = async (
       sql`similarity(${boards.name}, ${query}) DESC`,
       desc(boards.updatedAt),
     )
-    .limit(ticketId ? 0 : Math.ceil(limit * 0.4));
+    .limit(isTicketSearch ? 0 : Math.ceil(limit * 0.4));
 
   // Search for cards by ticket ID or by title
-  const cardWhereConditions = ticketId
-    ? and(
-        eq(boards.workspaceId, workspaceId),
-        eq(cards.cardNumber, ticketId.number),
-        ilike(workspaces.cardPrefix, ticketId.prefix),
-        isNull(cards.deletedAt),
-        isNull(lists.deletedAt),
-        isNull(boards.deletedAt),
-      )
-    : and(
-        eq(boards.workspaceId, workspaceId),
-        or(
-          ilike(cards.title, searchQuery),
-          sql`similarity(${cards.title}, ${query}) > 0.2`,
-        ),
-        isNull(cards.deletedAt),
-        isNull(lists.deletedAt),
-        isNull(boards.deletedAt),
-      );
+  const cardMatch =
+    issueNumber !== null
+      ? and(
+          eq(cards.githubIssueNumber, issueNumber),
+          repository
+            ? eq(
+                sql`lower(split_part(${cards.githubRepository}, '/', 2))`,
+                repository,
+              )
+            : isNotNull(cards.githubRepository),
+        )
+      : ticketId
+        ? and(
+            eq(cards.cardNumber, ticketId.number),
+            ilike(workspaces.cardPrefix, ticketId.prefix),
+          )
+        : or(
+            ilike(cards.title, searchQuery),
+            sql`similarity(${cards.title}, ${query}) > 0.2`,
+          );
 
   const cardResults = await db
     .select({
@@ -501,6 +510,8 @@ export const searchBoardsAndCards = async (
       boardName: boards.name,
       listName: lists.name,
       cardNumber: cards.cardNumber,
+      githubRepository: cards.githubRepository,
+      githubIssueNumber: cards.githubIssueNumber,
       updatedAt: cards.updatedAt,
       createdAt: cards.createdAt,
     })
@@ -508,9 +519,17 @@ export const searchBoardsAndCards = async (
     .innerJoin(lists, eq(cards.listId, lists.id))
     .innerJoin(boards, eq(lists.boardId, boards.id))
     .innerJoin(workspaces, eq(boards.workspaceId, workspaces.id))
-    .where(cardWhereConditions)
+    .where(
+      and(
+        eq(boards.workspaceId, workspaceId),
+        cardMatch,
+        isNull(cards.deletedAt),
+        isNull(lists.deletedAt),
+        isNull(boards.deletedAt),
+      ),
+    )
     .orderBy(
-      ...(ticketId
+      ...(isTicketSearch
         ? [desc(cards.createdAt)]
         : [
             sql`CASE WHEN ${cards.title} ILIKE ${searchQuery} THEN 1 ELSE 0 END DESC`,
@@ -518,7 +537,7 @@ export const searchBoardsAndCards = async (
             desc(cards.updatedAt),
           ]),
     )
-    .limit(ticketId ? limit : Math.floor(limit * 0.6));
+    .limit(isTicketSearch ? limit : Math.floor(limit * 0.6));
 
   // Combine results
   const allResults = [

@@ -24,6 +24,7 @@ import { usePopup } from "~/providers/popup";
 import { useWorkspace } from "~/providers/workspace";
 import { api } from "~/utils/api";
 import { getBoardReturnUrl } from "~/utils/board-return-url";
+import { formatCardTicket } from "~/utils/card-ticket";
 import { invalidateCard } from "~/utils/cardInvalidation";
 import { formatMemberDisplayName, getAvatarUrl } from "~/utils/helpers";
 import { DeleteLabelConfirmation } from "../../components/DeleteLabelConfirmation";
@@ -197,6 +198,29 @@ export default function CardPage({ isTemplate }: { isTemplate?: boolean }) {
     { enabled: !!cardId && cardId.length >= 12 },
   );
 
+  // The right panel's CardFactoryBadge polls this query.
+  const factoryJob = api.factory.byIssue.useQuery(
+    { cardPublicId: cardId ?? "" },
+    { enabled: false },
+  );
+  const job = factoryJob.isSuccess ? factoryJob.data : null;
+  const ticket = card
+    ? formatCardTicket(
+        {
+          ...card,
+          githubPrNumber:
+            job &&
+            job.repository.toLowerCase() === card.githubRepository &&
+            job.snapshot.issueNumber === card.githubIssueNumber
+              ? job.snapshot.prNumber
+              : null,
+        },
+        card.list.board.workspace.cardPrefix === ""
+          ? null
+          : card.list.board.workspace.cardPrefix,
+      )
+    : null;
+
   // Redirect to 404 if card doesn't exist
   useEffect(() => {
     if (router.isReady && cardId && !isLoading) {
@@ -349,15 +373,14 @@ export default function CardPage({ isTemplate }: { isTemplate?: boolean }) {
                 >
                   {board?.name}
                 </Link>
-                {card.cardNumber != null &&
-                  card.list.board.workspace.cardPrefix && (
-                    <>
-                      <IoChevronForwardSharp className="h-[10px] w-[10px] shrink-0 text-light-900 dark:text-dark-900" />
-                      <span className="shrink-0 whitespace-nowrap text-sm font-bold leading-[1.5rem] text-light-700 dark:text-dark-800">
-                        {card.list.board.workspace.cardPrefix}-{card.cardNumber}
-                      </span>
-                    </>
-                  )}
+                {ticket?.label && (
+                  <>
+                    <IoChevronForwardSharp className="h-[10px] w-[10px] shrink-0 text-light-900 dark:text-dark-900" />
+                    <span className="shrink-0 whitespace-nowrap text-sm font-bold leading-[1.5rem] text-light-700 dark:text-dark-800">
+                      {ticket.label}
+                    </span>
+                  </>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Dropdown
@@ -365,12 +388,7 @@ export default function CardPage({ isTemplate }: { isTemplate?: boolean }) {
                   isTemplate={isTemplate}
                   boardPublicId={boardId}
                   cardCreatedBy={card.createdBy}
-                  ticketNumber={
-                    card.cardNumber != null &&
-                    card.list.board.workspace.cardPrefix
-                      ? `${card.list.board.workspace.cardPrefix}-${card.cardNumber}`
-                      : null
-                  }
+                  ticketNumber={ticket?.number}
                   listPublicId={card.list.publicId}
                   cardIndex={card.index}
                 />

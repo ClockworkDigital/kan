@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { boards, users, workspaceMembers, workspaces } from "@kan/db/schema";
+import {
+  boards,
+  cards,
+  lists,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@kan/db/schema";
 
 import type { TestDbClient } from "./test-db";
 import { boardRouter } from "../src/routers/board";
+import { workspaceRouter } from "../src/routers/workspace";
 import { createTestDb, seedTestData } from "./test-db";
 
 type Seed = Awaited<ReturnType<typeof seedTestData>>;
@@ -40,6 +49,80 @@ async function addBoard(tx: TestDbClient, workspaceId: number, name: string) {
   assert.ok(board);
   return board;
 }
+
+it("searches exact GitHub and workspace tickets while keeping plain numbers as titles", async () =>
+  fixture(async (tx, { user, workspace }) => {
+    await tx
+      .update(workspaces)
+      .set({ cardPrefix: "TAI" })
+      .where(eq(workspaces.id, workspace.id));
+    const board = await addBoard(tx, workspace.id, "GitHub Issues");
+    const [list] = await tx
+      .insert(lists)
+      .values({
+        publicId: publicId(),
+        name: "Open",
+        index: 0,
+        boardId: board.id,
+      })
+      .returning();
+    assert(list);
+
+    const kan = {
+      publicId: publicId(),
+      index: 0,
+      title: "Kan issue",
+      cardNumber: 127,
+      listId: list.id,
+      githubRepository: "clockworkdigital/kan",
+      githubIssueNumber: 49,
+    };
+    const other = {
+      ...kan,
+      publicId: publicId(),
+      index: 1,
+      title: "Other issue",
+      cardNumber: 128,
+      githubRepository: "clockworkdigital/other",
+    };
+    const local = {
+      publicId: publicId(),
+      index: 2,
+      title: "49",
+      listId: list.id,
+    };
+    await tx
+      .insert(cards)
+      .values([
+        kan,
+        other,
+        local,
+        { ...kan, publicId: publicId(), deletedAt: new Date() },
+      ]);
+
+    const api = workspaceRouter.createCaller({
+      db: tx,
+      user,
+      headers: new Headers(),
+    } as never);
+    const search = (query: string) =>
+      api.search({ workspacePublicId: workspace.publicId, query });
+    const ids = async (query: string) =>
+      (await search(query)).map((item) => item.publicId).sort();
+
+    expect(await ids("#49")).toEqual([kan.publicId, other.publicId].sort());
+    expect(await search(" KaN#49 ")).toMatchObject([
+      {
+        publicId: kan.publicId,
+        githubRepository: "clockworkdigital/kan",
+        githubIssueNumber: 49,
+      },
+    ]);
+    expect(await ids("TAI-127")).toEqual([kan.publicId]);
+    expect(await ids("49")).toEqual([local.publicId]);
+    expect(await ids("kan#2147483648")).toEqual([]);
+    expect(await ids("TAI-2147483648")).toEqual([]);
+  }));
 
 describe("board priority order", () => {
   it("logs who moved which board, from and to which rank", async () =>

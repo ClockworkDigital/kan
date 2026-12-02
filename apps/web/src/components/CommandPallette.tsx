@@ -15,29 +15,7 @@ import { HiDocumentText, HiFolder, HiMagnifyingGlass } from "react-icons/hi2";
 import { useDebounce } from "~/hooks/useDebounce";
 import { useWorkspace } from "~/providers/workspace";
 import { api } from "~/utils/api";
-
-type SearchResult =
-  | {
-      publicId: string;
-      title: string;
-      description: string | null;
-      slug: string;
-      updatedAt: Date | null;
-      createdAt: Date;
-      type: "board";
-    }
-  | {
-      publicId: string;
-      title: string;
-      description: string | null;
-      boardPublicId: string;
-      boardName: string;
-      listName: string;
-      cardNumber: number | null;
-      updatedAt: Date | null;
-      createdAt: Date;
-      type: "card";
-    };
+import { formatCardTicket } from "~/utils/card-ticket";
 
 export default function CommandPallette({
   isOpen,
@@ -70,9 +48,7 @@ export default function CommandPallette({
 
   // Clear results when query is empty, otherwise show search results
   const results =
-    debouncedQuery.trim().length === 0
-      ? []
-      : ((searchResults ?? []) as SearchResult[]);
+    debouncedQuery.trim().length === 0 ? [] : (searchResults ?? []);
 
   const hasSearched = Boolean(debouncedQuery.trim().length > 0);
 
@@ -138,6 +114,14 @@ export default function CommandPallette({
                       result.type === "board"
                         ? `/boards/${result.publicId}`
                         : `/cards/${result.publicId}`;
+                    const ticket =
+                      result.type === "card"
+                        ? formatCardTicket(
+                            result,
+                            workspace.cardPrefix === "" ? null : workspace.cardPrefix,
+                            true,
+                          ).label
+                        : null;
 
                     return (
                       <ComboboxOption
@@ -163,13 +147,11 @@ export default function CommandPallette({
                               <div className="truncate text-sm font-bold text-light-900 dark:text-dark-900">
                                 {result.title}
                               </div>
-                              {result.type === "card" &&
-                                result.cardNumber != null &&
-                                workspace.cardPrefix && (
-                                  <span className="flex-shrink-0 text-xs text-light-600 dark:text-dark-600">
-                                    {workspace.cardPrefix}-{result.cardNumber}
-                                  </span>
-                                )}
+                              {ticket && (
+                                <span className="flex-shrink-0 text-xs text-light-600 dark:text-dark-600">
+                                  {ticket}
+                                </span>
+                              )}
                             </div>
                             {result.type === "card" && (
                               <div className="truncate text-xs text-light-700 dark:text-dark-700">

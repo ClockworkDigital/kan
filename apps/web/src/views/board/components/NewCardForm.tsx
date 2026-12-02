@@ -157,6 +157,7 @@ function LocalNewCardForm({
               cardNumber: null,
               githubRepository: null,
               githubIssueNumber: null,
+              githubPrNumber: null,
               comments: [],
               checklists: [],
               attachments: [],
